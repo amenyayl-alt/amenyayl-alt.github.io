@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Погода · ИИ</title>
+<meta name="description" content="Прогноз для Аннандейла: ИИ-модель ECMWF AIFS рядом с ECMWF IFS и GFS">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Погода">
+<meta name="theme-color" content="#0b1530">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  :root {
+    --bg1: #0b1530;
+    --bg2: #1b2f5e;
+    --card: rgba(255,255,255,0.07);
+    --card-strong: rgba(255,255,255,0.11);
+    --line: rgba(255,255,255,0.12);
+    --text: #f2f5fc;
+    --muted: #a9b6d3;
+    --faint: #7684a6;
+    --ai: #b48cff;
+    --ifs: #5cc8ff;
+    --gfs: #7fe0a8;
+    --warn: #ffcf6b;
+    --rain: #6fb3ff;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%) fixed;
+    color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    padding: calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 14px)
+             calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 14px);
+  }
+  main { max-width: 640px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  header .place { flex: 1; min-width: 0; }
+  header h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -0.2px; }
+  header .updated { font-size: 13px; color: var(--muted); }
+  button.pill {
+    border: 1px solid var(--line); background: var(--card); color: var(--text);
+    border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 15px; cursor: pointer;
+  }
+  button.pill:active { background: var(--card-strong); }
+  button.pill[disabled] { opacity: 0.5; }
+  .spin { display: inline-block; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px; margin-bottom: 14px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+
+  .notice { font-size: 14px; color: var(--warn); background: rgba(255,207,107,0.1); border: 1px solid rgba(255,207,107,0.3); border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; }
+  .notice:empty { display: none; }
+
+  .now { display: flex; align-items: center; gap: 14px; }
+  .now .icon { font-size: 54px; line-height: 1; }
+  .now .temp { font-size: 56px; font-weight: 300; line-height: 1; letter-spacing: -2px; }
+  .now .desc { font-size: 17px; }
+  .now .sub { font-size: 14px; color: var(--muted); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); margin-top: 12px; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+  .c-aifs { color: var(--ai); } .bg-aifs { background: var(--ai); }
+  .c-ifs { color: var(--ifs); } .bg-ifs { background: var(--ifs); }
+  .c-gfs { color: var(--gfs); } .bg-gfs { background: var(--gfs); }
+
+  .models { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px 12px; align-items: center; font-size: 15px; }
+  .models .name { white-space: nowrap; }
+  .models .hl { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .models .lo { color: var(--muted); font-weight: 400; }
+  .models .pr { color: var(--rain); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .models .wd { color: var(--muted); font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .na { color: var(--faint); }
+  .ai-tag { font-size: 10px; font-weight: 700; color: #1a0f33; background: var(--ai); border-radius: 5px; padding: 1px 5px; margin-left: 5px; vertical-align: 2px; }
+
+  .diff { margin-top: 10px; font-size: 14px; color: var(--warn); }
+  .agree { margin-top: 10px; font-size: 14px; color: var(--gfs); }
+
+  .hourly-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -14px; padding: 0 14px; }
+  table.hourly { border-collapse: separate; border-spacing: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+  table.hourly th, table.hourly td { padding: 5px 8px; text-align: center; white-space: nowrap; }
+  table.hourly th { color: var(--muted); font-weight: 500; font-size: 13px; }
+  table.hourly .rowh { position: sticky; left: -14px; background: #142650; text-align: left; font-weight: 500; font-size: 13px; padding-left: 14px; z-index: 1; }
+  table.hourly .ic { font-size: 18px; }
+  table.hourly .day-start { border-left: 1px solid var(--line); }
+  table.hourly .rainp { color: var(--rain); }
+
+  .day { border-top: 1px solid var(--line); padding: 12px 0; }
+  .day:first-of-type { border-top: none; padding-top: 2px; }
+  .day .top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .day .date { font-weight: 600; flex: 1; }
+  .day .date small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .day .ic { font-size: 22px; }
+  .day .pp { color: var(--rain); font-size: 14px; min-width: 44px; text-align: right; }
+  .bar { position: relative; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.08); margin: 2px 0; min-width: 70px; }
+  .bar span { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+  .day .models { grid-template-columns: auto auto 1fr auto; font-size: 14px; }
+
+  details.about { font-size: 14px; color: var(--muted); }
+  details.about summary { cursor: pointer; color: var(--text); font-size: 15px; }
+  details.about p { margin: 8px 0 0; }
+  footer { text-align: center; font-size: 12px; color: var(--faint); margin-top: 8px; }
+  footer a { color: var(--muted); }
+
+  .skeleton { color: var(--muted); text-align: center; padding: 40px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="place">
+      <h1 id="place">Аннандейл</h1>
+      <div class="updated" id="updated">Загружаю прогноз…</div>
+    </div>
+    <button class="pill" id="unitsBtn" aria-label="Сменить единицы">°F</button>
+    <button class="pill" id="refreshBtn" aria-label="Обновить"><span id="refreshIcon">↻</span></button>
+  </header>
+
+  <div class="notice" id="notice"></div>
+
+  <div id="app"><div class="skeleton">Загружаю прогноз…</div></div>
+
+  <div class="card">
+    <details class="about">
+      <summary>Что это за модели</summary>
+      <p><b class="c-aifs">ИИ · AIFS</b> — прогноз Европейского центра (ECMWF), который считает нейросеть, обученная на десятилетиях погодных данных. Исходный шаг модели — 6 часов; Open-Meteo интерполирует данные до почасовых значений. Точка (·) означает отсутствие данных.</p>
+      <p><b class="c-ifs">ECMWF IFS</b> — классическая физическая модель того же центра, обычно одна из самых точных в мире.</p>
+      <p><b class="c-gfs">GFS</b> — американская модель NOAA. Вероятность осадков (💧 %) берётся из лучшей доступной модели для этого места.</p>
+      <p>Когда модели расходятся, прогноз менее надёжен. Если ИИ и обе классические модели сходятся, ему можно верить больше.</p>
+    </details>
+  </div>
+
+  <footer>
+    Данные: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), ECMWF, NOAA
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------- Настройки ----------
+  var params = new URLSearchParams(location.search);
+  var LAT = parseFloat(params.get("lat"));
+  var LON = parseFloat(params.get("lon"));
+  if (!isFinite(LAT) || Math.abs(LAT) > 90) LAT = 38.83;
+  if (!isFinite(LON) || Math.abs(LON) > 180) LON = -77.21;
+  var PLACE = params.get("name") || "Аннандейл";
+  var TZ = "America/New_York";
+  var DAYS = 10;
+  var API = "https://api.open-meteo.com/v1/forecast";
+  var CACHE_KEY = "pogoda-cache-v2:" + LAT + ":" + LON;
+  var UNITS_KEY = "pogoda-units";
+  var STALE_MS = 30 * 60 * 1000;
+
+  // Первая модель в списке ids — основная, остальные — запасные названия.
+  var MODELS = [
+    { key: "aifs", name: "ИИ · AIFS", ai: true, ids: ["ecmwf_aifs025_single", "ecmwf_aifs025"] },
+    { key: "ifs",  name: "ECMWF IFS", ids: ["ecmwf_ifs025", "ecmwf_ifs"] },
+    { key: "gfs",  name: "GFS (США)", ids: ["gfs_seamless", "gfs_global"] }
+  ];
+
+  var HOURLY = "temperature_2m,precipitation,weather_code,wind_speed_10m";
+  var DAILY = "temperature_2m_max,temperature_2m_min,precipitation_sum,weather_code,wind_speed_10m_max";
+
+  // ---------- Коды погоды WMO ----------
+  var WMO = {
+    0: ["Ясно", "☀️", "🌙"], 1: ["Почти ясно", "🌤️", "🌙"], 2: ["Переменная облачность", "⛅", "☁️"], 3: ["Пасмурно", "☁️", "☁️"],
+    45: ["Туман", "🌫️"], 48: ["Изморозь, туман", "🌫️"],
+    51: ["Слабая морось", "🌦️"], 53: ["Морось", "🌦️"], 55: ["Сильная морось", "🌧️"],
+    56: ["Ледяная морось", "🌧️"], 57: ["Сильная ледяная морось", "🌧️"],
+    61: ["Небольшой дождь", "🌦️"], 63: ["Дождь", "🌧️"], 65: ["Сильный дождь", "🌧️"],
+    66: ["Ледяной дождь", "🌧️"], 67: ["Сильный ледяной дождь", "🌧️"],
+    71: ["Небольшой снег", "🌨️"], 73: ["Снег", "🌨️"], 75: ["Сильный снег", "❄️"], 77: ["Снежная крупа", "🌨️"],
+    80: ["Ливень", "🌦️"], 81: ["Ливни", "🌧️"], 82: ["Сильные ливни", "⛈️"],
+    85: ["Снегопад", "🌨️"], 86: ["Сильный снегопад", "❄️"],
+    95: ["Гроза", "⛈️"], 96: ["Гроза с градом", "⛈️"], 99: ["Сильная гроза с градом", "⛈️"]
+  };
+  function wmoText(c) { return (c != null && WMO[c]) ? WMO[c][0] : "—"; }
+  function wmoIcon(c, night) {
+    if (c == null || !WMO[c]) return "·";
+    return (night && WMO[c][2]) ? WMO[c][2] : WMO[c][1];
+  }
+
+  // ---------- Единицы ----------
+  var units = localStorage.getItem(UNITS_KEY) === "metric" ? "metric" : "imperial";
+  function U() {
+    return units === "metric"
+      ? { t: "°C", w: "км/ч", p: "мм", q: "&temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm", wetMin: 0.5, tDiff: 3 }
+      : { t: "°F", w: "миль/ч", p: "″", q: "&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch", wetMin: 0.02, tDiff: 5 };
+  }
+
+  // ---------- Утилиты ----------
+  var $ = function (id) { return document.getElementById(id); };
+  function isNum(v) { return typeof v === "number" && isFinite(v); }
+  function r0(v) { return isNum(v) ? Math.round(v) : null; }
+  function fmtT(v) { return isNum(v) ? Math.round(v) + "°" : '<span class="na">—</span>'; }
+  function fmtP(v) {
+    if (!isNum(v)) return '<span class="na">—</span>';
+    if (units === "metric") return (v < 0.05 ? "0" : v.toFixed(1)) + " мм";
+    return (v < 0.005 ? "0" : v.toFixed(2)) + "″";
+  }
+  function fmtW(v) { return isNum(v) ? Math.round(v) + " " + U().w : "—"; }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+
+  function nowLocalHourString() {
+    // "2026-12-02T14" в часовом поясе Нью-Йорка
+    try {
+      var parts = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
+      var g = {}; parts.forEach(function (p) { g[p.type] = p.value; });
+      return g.year + "-" + g.month + "-" + g.day + "T" + g.hour;
+    } catch (e) {
+      return new Date().toISOString().slice(0, 13);
+    }
+  }
+  function dayLabel(iso, idx) {
+    var p = iso.split("-").map(Number);
+    var d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12));
+    var wd = d.toLocaleDateString("ru-RU", { weekday: "short", timeZone: "UTC" });
+    var dm = d.toLocaleDateString("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" }).replace(".", "");
+    wd = wd.charAt(0).toUpperCase() + wd.slice(1);
+    var today = nowLocalHourString().slice(0, 10);
+    var tomorrow = new Date(today + "T12:00:00Z");
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    if (iso === today) return "Сегодня <small>" + dm + "</small>";
+    if (iso === tomorrow.toISOString().slice(0, 10)) return "Завтра <small>" + dm + "</small>";
+    return wd + " <small>" + dm + "</small>";
+  }
+  function timeAgo(ts) {
+    var m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return "только что";
+    if (m < 60) return m + " мин назад";
+    var h = Math.round(m / 60);
+    if (h < 24) return h + " ч назад";
+    return new Date(ts).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  }
+
+  // ---------- Загрузка ----------
+  function fetchJSON(url) {
+    var ctrl = ("AbortController" in window) ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 15000);
+    return fetch(url, ctrl ? { signal: ctrl.signal } : {}).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (body) {
+        clearTimeout(timer);
+        if (!res.ok || body.error) {
+          var err = new Error(body.reason || ("HTTP " + res.status));
+          err.api = true; throw err;
+        }
+        return body;
+      });
+    }, function (e) { clearTimeout(timer); throw e; });
+  }
+
+  function baseUrl() {
+    return API + "?latitude=" + LAT + "&longitude=" + LON + "&timezone=" + encodeURIComponent(TZ) +
+      "&forecast_days=" + DAYS + U().q;
+  }
+
+  function loadModel(m) {
+    // Пробуем основное имя модели, потом запасное; если сервер отказывает
+    // из-за набора полей, повторяем с минимальным набором.
+    var plans = [];
+    m.ids.forEach(function (id) { plans.push({ id: id, h: HOURLY, d: DAILY }); });
+    plans.push({ id: m.ids[0], h: "temperature_2m,precipitation", d: "temperature_2m_max,temperature_2m_min,precipitation_sum" });
+    var i = 0;
+    function attempt() {
+      var p = plans[i];
+      var url = baseUrl() + "&hourly=" + p.h + "&daily=" + p.d + "&models=" + p.id;
+      return fetchJSON(url).then(function (d) { d._id = p.id; return d; }, function (e) {
+        if (e.api && i < plans.length - 1) { i++; return attempt(); }
+        throw e;
+      });
+    }
+    return attempt();
+  }
+
+  function loadBase() {
+    var url = baseUrl() +
+      "&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m,is_day" +
+      "&hourly=precipitation_probability,is_day&daily=precipitation_probability_max";
+    return fetchJSON(url);
+  }
+
+  function settle(p) {
+    return p.then(function (v) { return { ok: true, v: v }; }, function (e) { return { ok: false, e: e }; });
+  }
+
+  // Если дневные значения модели пустые, считаем их сами по почасовым.
+  function fillDaily(d) {
+    if (!d || !d.daily || !d.hourly) return d;
+    var dl = d.daily, h = d.hourly;
+    dl.time.forEach(function (day, k) {
+      var tt = [], pp = [], ww = [], cc = [];
+      for (var j = 0; j < h.time.length; j++) {
+        if (h.time[j].slice(0, 10) !== day) continue;
+        if (isNum(h.temperature_2m[j])) tt.push(h.temperature_2m[j]);
+        if (h.precipitation && isNum(h.precipitation[j])) pp.push(h.precipitation[j]);
+        if (h.wind_speed_10m && isNum(h.wind_speed_10m[j])) ww.push(h.wind_speed_10m[j]);
+        if (h.weather_code && isNum(h.weather_code[j])) cc.push(h.weather_code[j]);
+      }
+      function setIfEmpty(name, val) {
+        if (!dl[name]) dl[name] = [];
+        if (!isNum(dl[name][k]) && val != null) dl[name][k] = val;
+      }
+      if (tt.length) { setIfEmpty("temperature_2m_max", Math.max.apply(null, tt)); setIfEmpty("temperature_2m_min", Math.min.apply(null, tt)); }
+      if (pp.length) setIfEmpty("precipitation_sum", pp.reduce(function (a, b) { return a + b; }, 0));
+      if (ww.length) setIfEmpty("wind_speed_10m_max", Math.max.apply(null, ww));
+      if (cc.length) setIfEmpty("weather_code", Math.max.apply(null, cc));
+    });
+    return d;
+  }
+
+  var busy = false;
+  function refresh(silent) {
+    if (busy) return;
+    busy = true;
+    $("refreshBtn").disabled = true;
+    $("unitsBtn").disabled = true;
+    $("refreshIcon").className = "spin";
+    if (!silent) $("updated").textContent = "Обновляю…";
+
+    Promise.all([settle(loadBase())].concat(MODELS.map(function (m) { return settle(loadModel(m)); })))
+      .then(function (res) {
+        var data = { ts: Date.now(), units: units, base: res[0].ok ? res[0].v : null, models: {} , errors: {} };
+        MODELS.forEach(function (m, i) {
+          var r = res[i + 1];
+          if (r.ok) data.models[m.key] = fillDaily(r.v);
+          else data.errors[m.key] = (r.e && r.e.message) || "ошибка";
+        });
+        var anyModel = Object.keys(data.models).length > 0;
+        if (!anyModel) {
+          var cached = readCache();
+          if (cached) { render(cached, true); }
+          else {
+            $("app").innerHTML = '<div class="card skeleton">Не удалось загрузить прогноз.<br>Проверь интернет и нажми ↻.</div>';
+            $("updated").textContent = "Нет данных";
+          }
+          setNotice("Не удалось связаться с сервером прогнозов" + (cached ? ", показываю сохранённый прогноз." : "."));
+          return;
+        }
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify(data)); } catch (e) {}
+        render(data, false);
+      })
+      .catch(function (e) {
+        setNotice("Что-то пошло не так: " + (e && e.message ? e.message : e));
+      })
+      .then(function () {
+        busy = false;
+        $("refreshBtn").disabled = false;
+        $("unitsBtn").disabled = false;
+        $("refreshIcon").className = "";
+      });
+  }
+
+  function readCache() {
+    try {
+      var c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+      if (c && c.units === units && c.models) return c;
+    } catch (e) {}
+    return null;
+  }
+
+  function setNotice(text) { $("notice").textContent = text || ""; }
+
+  // ---------- Отрисовка ----------
+  function render(data, fromCache) {
+    var u = U();
+    var base = data.base;
+    var M = data.models;
+    var have = MODELS.filter(function (m) { return M[m.key]; });
+    var ref = M.ifs || M.gfs || M.aifs; // для дат и общих значков
+
+    $("place").textContent = PLACE;
+    $("updated").textContent = (fromCache ? "Сохранено " : "Обновлено ") + timeAgo(data.ts);
+
+    var missing = MODELS.filter(function (m) { return !M[m.key]; }).map(function (m) { return m.name; });
+    if (!fromCache) setNotice(missing.length ? ("Сейчас нет данных: " + missing.join(", ") + ". Остальное показываю.") : "");
+
+    var html = "";
+
+    // --- Сейчас ---
+    if (base && base.current) {
+      var c = base.current;
+      var night = c.is_day === 0;
+      html += '<div class="card"><div class="now">' +
+        '<div class="icon">' + wmoIcon(c.weather_code, night) + '</div>' +
+        '<div><div class="temp">' + (isNum(c.temperature_2m) ? Math.round(c.temperature_2m) + "°" : "—") + '</div></div>' +
+        '<div style="flex:1;min-width:0"><div class="desc">' + esc(wmoText(c.weather_code)) + '</div>' +
+        '<div class="sub">Ощущается как ' + fmtT(c.apparent_temperature) + '</div>' +
+        '<div class="sub">Ветер ' + fmtW(c.wind_speed_10m) + (isNum(c.relative_humidity_2m) ? " · влажность " + Math.round(c.relative_humidity_2m) + "%" : "") + '</div>' +
+        '</div></div>' + legend() + '</div>';
+    }
+
+    // --- Сегодня: сравнение моделей ---
+    if (ref && ref.daily) {
+      var pmax0 = base && base.daily && base.daily.precipitation_probability_max ? base.daily.precipitation_probability_max[0] : null;
+      html += '<div class="card"><h2>' + dayLabel(ref.daily.time[0], 0) + ' по моделям' + (isNum(pmax0) ? ' · 💧 ' + Math.round(pmax0) + '%' : '') + '</h2>';
+      html += modelRows(data, 0, true);
+      html += verdict(data, 0, true);
+      if (!base || !base.current) html += legend();
+      html += '</div>';
+    }
+
+    // --- Почасовой ---
+    html += hourlyCard(data);
+
+    // --- По дням ---
+    if (ref && ref.daily) {
+      var dates = ref.daily.time;
+      // Общий диапазон температур для полосок
+      var all = [];
+      have.forEach(function (m) {
+        var d = M[m.key].daily;
+        (d.temperature_2m_max || []).concat(d.temperature_2m_min || []).forEach(function (v) { if (isNum(v)) all.push(v); });
+      });
+      var lo = Math.min.apply(null, all), hi = Math.max.apply(null, all);
+      if (!isFinite(lo) || !isFinite(hi) || hi === lo) { lo = 0; hi = 100; }
+
+      html += '<div class="card"><h2>На ' + dates.length + ' дней</h2>';
+      dates.forEach(function (day, k) {
+        var pp = base && base.daily && base.daily.time && base.daily.time[k] === day && base.daily.precipitation_probability_max
+          ? base.daily.precipitation_probability_max[k] : null;
+        var code = pick(ref.daily.weather_code, k);
+        html += '<div class="day"><div class="top">' +
+          '<span class="ic">' + wmoIcon(code) + '</span>' +
+          '<span class="date">' + dayLabel(day, k) + '</span>' +
+          '<span class="pp">' + (isNum(pp) ? "💧 " + Math.round(pp) + "%" : "") + '</span></div>';
+        html += '<div class="models">';
+        MODELS.forEach(function (m) {
+          var d = M[m.key] && M[m.key].daily;
+          var idx = d ? d.time.indexOf(day) : -1;
+          var mx = idx >= 0 ? pick(d.temperature_2m_max, idx) : null;
+          var mn = idx >= 0 ? pick(d.temperature_2m_min, idx) : null;
+          var pr = idx >= 0 ? pick(d.precipitation_sum, idx) : null;
+          html += '<span class="name c-' + m.key + '">' + modelName(m) + '</span>' +
+            '<span class="hl">' + fmtT(mx) + ' <span class="lo">' + fmtT(mn) + '</span></span>' +
+            '<span>' + rangeBar(mn, mx, lo, hi, m.key) + '</span>' +
+            '<span class="pr">' + fmtP(pr) + '</span>';
+        });
+        html += '</div>' + verdict(data, k, false) + '</div>';
+      });
+      html += '</div>';
+    }
+
+    $("app").innerHTML = html;
+  }
+
+  function pick(arr, i) { return arr && i >= 0 && i < arr.length ? arr[i] : null; }
+  function modelName(m) { return m.ai ? 'ИИ<span class="ai-tag">AIFS</span>' : esc(m.name); }
+
+  function legend() {
+    return '<div class="legend">' + MODELS.map(function (m) {
+      return '<span><span class="dot bg-' + m.key + '"></span>' + esc(m.name) + '</span>';
+    }).join("") + '</div>';
+  }
+
+  function modelRows(data, k, withWind) {
+    var html = '<div class="models">';
+    var day = (data.models.ifs || data.models.gfs || data.models.aifs).daily.time[k];
+    MODELS.forEach(function (m) {
+      var d = data.models[m.key] && data.models[m.key].daily;
+      var idx = d ? d.time.indexOf(day) : -1;
+      var code = idx >= 0 ? pick(d.weather_code, idx) : null;
+      html += '<span class="name c-' + m.key + '">' + modelName(m) + '</span>' +
+        '<span class="hl">' + (idx >= 0 ? fmtT(pick(d.temperature_2m_max, idx)) + ' <span class="lo">' + fmtT(pick(d.temperature_2m_min, idx)) + '</span>' : '<span class="na">нет данных</span>') +
+        ' <span title="' + esc(wmoText(code)) + '">' + (idx >= 0 ? wmoIcon(code) : "") + '</span></span>' +
+        '<span class="pr">' + (idx >= 0 ? fmtP(pick(d.precipitation_sum, idx)) : "") + '</span>' +
+        '<span class="wd">' + (withWind && idx >= 0 && isNum(pick(d.wind_speed_10m_max, idx)) ? "💨 " + Math.round(d.wind_speed_10m_max[idx]) : "") + '</span>';
+    });
+    return html + '</div>';
+  }
+
+  // Где модели расходятся
+  function verdict(data, k, verbose) {
+    var u = U();
+    var ref = data.models.ifs || data.models.gfs || data.models.aifs;
+    var day = ref.daily.time[k];
+    var maxes = [], wet = [], dry = [];
+    var aifsMax = null, classicMax = [];
+    MODELS.forEach(function (m) {
+      var d = data.models[m.key] && data.models[m.key].daily;
+      var idx = d ? d.time.indexOf(day) : -1;
+      if (idx < 0) return;
+      var mx = pick(d.temperature_2m_max, idx), pr = pick(d.precipitation_sum, idx);
+      if (isNum(mx)) { maxes.push(mx); if (m.ai) aifsMax = mx; else classicMax.push(mx); }
+      if (isNum(pr)) (pr >= u.wetMin ? wet : dry).push(m.name);
+    });
+    var msgs = [];
+    if (maxes.length >= 2) {
+      var spread = Math.max.apply(null, maxes) - Math.min.apply(null, maxes);
+      if (spread >= u.tDiff) {
+        var s = "Модели расходятся на " + Math.round(spread) + "° по максимуму";
+        if (isNum(aifsMax) && classicMax.length) {
+          var avg = classicMax.reduce(function (a, b) { return a + b; }, 0) / classicMax.length;
+          var dlt = Math.round(aifsMax - avg);
+          if (Math.abs(dlt) >= 2) s += ", ИИ " + (dlt > 0 ? "теплее" : "холоднее") + " на " + Math.abs(dlt) + "°";
+        }
+        msgs.push(s);
+      }
+    }
+    if (wet.length && dry.length) msgs.push("Осадки под вопросом: " + (wet.length === 1 ? "только " + wet[0] + " даёт осадки" : "сухо только по " + dry.join(", ")));
+    if (msgs.length) return '<div class="diff">⚠️ ' + esc(msgs.join(". ")) + '</div>';
+    if (verbose && maxes.length >= 2) return '<div class="agree">✓ Модели в целом согласны</div>';
+    return "";
+  }
+
+  function rangeBar(mn, mx, lo, hi, key) {
+    if (!isNum(mn) || !isNum(mx)) return '<div class="bar"></div>';
+    var l = (mn - lo) / (hi - lo) * 100, w = Math.max(3, (mx - mn) / (hi - lo) * 100);
+    return '<div class="bar"><span class="bg-' + key + '" style="left:' + l.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></span></div>';
+  }
+
+  function hourlyCard(data) {
+    var ref = data.models.ifs || data.models.gfs || data.models.aifs;
+    if (!ref || !ref.hourly) return "";
+    var times = ref.hourly.time;
+    var nowH = (data.base && data.base.current && data.base.current.time) ? data.base.current.time.slice(0, 13) : nowLocalHourString();
+    var start = 0;
+    for (var i = 0; i < times.length; i++) { if (times[i].slice(0, 13) >= nowH) { start = i; break; } }
+    var cols = times.slice(start, start + 25);
+    if (!cols.length) return "";
+
+    var base = data.base;
+    function baseAt(name, t) {
+      if (!base || !base.hourly || !base.hourly[name]) return null;
+      var j = base.hourly.time.indexOf(t);
+      return j >= 0 ? base.hourly[name][j] : null;
+    }
+    function at(m, name, t) {
+      var d = data.models[m.key];
+      if (!d || !d.hourly || !d.hourly[name]) return null;
+      var j = d.hourly.time.indexOf(t);
+      return j >= 0 ? d.hourly[name][j] : null;
+    }
+
+    var h = '<div class="card"><h2>Ближайшие 24 часа</h2><div class="hourly-wrap"><table class="hourly">';
+    // часы
+    h += '<tr><th class="rowh"></th>' + cols.map(function (t, i) {
+      var hr = t.slice(11, 13);
+      var cls = (i > 0 && hr === "00") ? ' class="day-start"' : "";
+      return '<th' + cls + '>' + (i === 0 ? "Сейчас" : (hr === "00" ? "0:00" : String(+hr) + ":00")) + '</th>';
+    }).join("") + '</tr>';
+    // значок (по IFS, иначе по первой доступной)
+    h += '<tr><td class="rowh"></td>' + cols.map(function (t, i) {
+      var code = null;
+      for (var q = 1; q < MODELS.length && code == null; q++) code = at(MODELS[q], "weather_code", t);
+      if (code == null) code = at(MODELS[0], "weather_code", t);
+      var night = baseAt("is_day", t) === 0;
+      var cls = (i > 0 && t.slice(11, 13) === "00") ? "ic day-start" : "ic";
+      return '<td class="' + cls + '">' + wmoIcon(code, night) + '</td>';
+    }).join("") + '</tr>';
+    // температура по моделям
+    MODELS.forEach(function (m) {
+      h += '<tr><td class="rowh c-' + m.key + '">' + (m.ai ? "ИИ AIFS" : esc(m.name.replace(" (США)", ""))) + '</td>' + cols.map(function (t, i) {
+        var v = at(m, "temperature_2m", t);
+        var cls = (i > 0 && t.slice(11, 13) === "00") ? ' class="day-start"' : "";
+        return '<td' + cls + '>' + (isNum(v) ? '<span class="c-' + m.key + '">' + Math.round(v) + '°</span>' : '<span class="na">·</span>') + '</td>';
+      }).join("") + '</tr>';
+    });
+    // вероятность осадков
+    h += '<tr><td class="rowh rainp">💧 %</td>' + cols.map(function (t, i) {
+      var v = baseAt("precipitation_probability", t);
+      var cls = (i > 0 && t.slice(11, 13) === "00") ? ' class="day-start rainp"' : ' class="rainp"';
+      return '<td' + cls + '>' + (isNum(v) ? Math.round(v) : '<span class="na">·</span>') + '</td>';
+    }).join("") + '</tr>';
+    h += '</table></div></div>';
+    return h;
+  }
+
+  // ---------- Кнопки и запуск ----------
+  function paintUnits() { $("unitsBtn").textContent = units === "metric" ? "°C" : "°F"; }
+  $("unitsBtn").addEventListener("click", function () {
+    if (busy) return;
+    units = units === "metric" ? "imperial" : "metric";
+    localStorage.setItem(UNITS_KEY, units);
+    paintUnits();
+    var c = readCache();
+    if (c) render(c, true);
+    else $("app").innerHTML = '<div class="skeleton">Загружаю прогноз…</div>';
+    refresh(false);
+  });
+  $("refreshBtn").addEventListener("click", function () { refresh(false); });
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    var c = readCache();
+    if (!c || Date.now() - c.ts > STALE_MS) refresh(true);
+    else render(c, true);
+  });
+
+  paintUnits();
+  var cached = readCache();
+  if (cached) render(cached, true);
+  refresh(!!cached);
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(function () {});
+  }
+})();
+</script>
+</body>
+</html>
